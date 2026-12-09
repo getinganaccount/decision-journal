@@ -3,345 +3,589 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Decision Journal MVP</title>
+  <meta name="theme-color" content="#f1f5f9" />
+  <title>Decision Journal</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
   <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
 </head>
 <body class="bg-slate-100 min-h-screen text-slate-800">
-<div id="root"></div>
+  <div id="root"></div>
 
-<script type="text/babel">
-const { useState, useEffect, useMemo } = React;
+  <script type="text/babel">
+    const { useState, useEffect, useMemo } = React;
 
-const STORAGE_KEY = "decision-journal-v1";
-const DAY = 86400000;
-const MINUTE = 60000;
+    const STORAGE_KEY = "decision-journal-v1";
+    const DAY = 24 * 60 * 60 * 1000;
 
-function loadDecisions() {
-  try {
-    return JSON.parse(localStorage.getItem(STORAGE_KEY)) || [];
-  } catch {
-    return [];
-  }
-}
+    function loadDecisions() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+        return Array.isArray(saved) ? saved : [];
+      } catch {
+        return [];
+      }
+    }
 
-function formatDate(ts) {
-  return new Date(ts).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
-}
+    function formatDate(timestamp) {
+      return new Date(timestamp).toLocaleDateString(undefined, {
+        year: "numeric",
+        month: "short",
+        day: "numeric"
+      });
+    }
 
-function isOverdue(d) {
-  return d.status === "open" && d.deadline && Date.now() > d.deadline;
-}
+    function isOverdue(decision) {
+      return decision.status === "open" &&
+        Boolean(decision.deadline) &&
+        Date.now() > decision.deadline;
+    }
 
-/* ---------- Navigation ---------- */
-function Nav({ screen, setScreen }) {
-  const items = [
-    ["dashboard", "Dashboard"],
-    ["create", "Create Decision"],
-    ["history", "Decision History"],
-  ];
-  return (
-    <nav className="bg-white border-b border-slate-200">
-      <div className="max-w-4xl mx-auto px-4 py-3 flex flex-wrap gap-2 items-center justify-between">
-        <span className="font-bold text-lg">Decision Journal</span>
-        <div className="flex gap-2">
-          {items.map(([key, label]) => (
-            <button
-              key={key}
-              onClick={() => setScreen(key)}
-              className={`px-3 py-1.5 rounded-md text-sm font-medium ${
-                screen === key ? "bg-indigo-600 text-white" : "bg-slate-100 hover:bg-slate-200"
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      </div>
-    </nav>
-  );
-}
+    const inputClass =
+      "w-full border border-slate-300 rounded-md px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-400";
 
-/* ---------- Dashboard ---------- */
-function Dashboard({ decisions }) {
-  const stats = useMemo(() => {
-    const decided = decisions.filter((d) => d.status === "decided");
-    const open = decisions.filter((d) => d.status === "open");
-    const postponed = decisions.filter(
-      (d) =>
-        (d.status === "open" && d.deadline && Date.now() > d.deadline) ||
-        (d.status === "decided" && d.deadline && d.decidedAt > d.deadline)
-    );
-    const reviewed = decided.filter((d) => d.outcome);
-    const goodRate = reviewed.length
-      ? Math.round((100 * reviewed.filter((d) => d.outcome.rating === "good").length) / reviewed.length)
-      : null;
-    const avgConfidence = decided.length
-      ? (decided.reduce((s, d) => s + d.confidence, 0) / decided.length).toFixed(1)
-      : "-";
+    function Nav({ screen, setScreen }) {
+      const items = [
+        ["dashboard", "Dashboard"],
+        ["create", "Create Decision"],
+        ["history", "Decision History"]
+      ];
 
-    // Confidence distribution for the chart (1 to 10)
-    const confBuckets = Array.from({ length: 10 }, (_, i) => ({
-      label: String(i + 1),
-      count: decided.filter((d) => d.confidence === i + 1).length,
-    }));
-
-    // Simple pattern detection (describes habits, never recommends a choice)
-    const patterns = [];
-    const quick = decided.filter((d) => d.options.length >= 3 && d.decidedAt - d.createdAt < 2 * MINUTE);
-    if (quick.length >= 2) {
-      patterns.push(
-        "You often decide within two minutes when there are three or more options. Check whether those quick choices hold up in your reviews."
+      return (
+        <nav className="bg-white border-b border-slate-200">
+          <div className="max-w-4xl mx-auto px-4 py-3 flex flex-wrap gap-3 items-center justify-between">
+            <span className="font-bold text-lg">Decision Journal</span>
+            <div className="flex flex-wrap gap-2">
+              {items.map(([key, label]) => (
+                <button
+                  key={key}
+                  onClick={() => setScreen(key)}
+                  className={`px-3 py-1.5 rounded-md text-sm font-medium ${
+                    screen === key
+                      ? "bg-indigo-600 text-white"
+                      : "bg-slate-100 hover:bg-slate-200"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </nav>
       );
     }
-    const slow = decided.filter((d) => d.decidedAt - d.createdAt > 7 * DAY);
-    if (slow.length >= 2) {
-      patterns.push("Several decisions took more than a week. Consider whether the wait gave you better information or just more worry.");
-    }
-    if (postponed.length >= 2) {
-      patterns.push("You have passed several deadlines. Postponing may be a recurring habit worth noticing.");
-    }
-    const highConfPoor = reviewed.filter((d) => d.confidence >= 8 && d.outcome.rating === "poor");
-    if (highConfPoor.length >= 1) {
-      patterns.push("Some high-confidence choices turned out poorly. Confidence and results do not always match, so compare them over time.");
-    }
 
-    const upcoming = open
-      .filter((d) => d.deadline && !isOverdue(d))
-      .sort((a, b) => a.deadline - b.deadline)
-      .slice(0, 3);
-
-    return { decided, open, postponed, goodRate, avgConfidence, confBuckets, patterns, upcoming };
-  }, [decisions]);
-
-  const maxBucket = Math.max(1, ...stats.confBuckets.map((b) => b.count));
-
-  return (
-    <div className="max-w-4xl mx-auto p-4 space-y-6">
-      <h2 className="text-2xl font-bold">Dashboard</h2>
-
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <StatCard label="Total decisions" value={decisions.length} />
-        <StatCard label="Open" value={stats.open.length} />
-        <StatCard label="Postponed" value={stats.postponed.length} />
-        <StatCard label="Avg. confidence" value={stats.avgConfidence} />
-      </div>
-
-      <div className="grid md:grid-cols-2 gap-4">
+    function StatCard({ label, value }) {
+      return (
         <div className="bg-white rounded-xl p-4 shadow-sm">
-          <h3 className="font-semibold mb-1">Outcomes</h3>
-          <p className="text-sm text-slate-600">
-            {stats.goodRate === null
-              ? "No outcome reviews yet. Review a decision after 7 days in your history."
-              : `${stats.goodRate}% of reviewed decisions were rated good.`}
-          </p>
+          <div className="text-xs text-slate-500 uppercase tracking-wide">{label}</div>
+          <div className="text-2xl font-bold mt-1">{value}</div>
         </div>
+      );
+    }
 
-        <div className="bg-white rounded-xl p-4 shadow-sm">
-          <h3 className="font-semibold mb-3">Confidence distribution</h3>
-          <div className="flex items-end gap-1 h-28">
-            {stats.confBuckets.map((b) => (
-              <div key={b.label} className="flex-1 flex flex-col items-center justify-end h-full">
-                <div
-                  className="w-full bg-indigo-500 rounded-t"
-                  style={{ height: `${(b.count / maxBucket) * 100}%`, minHeight: b.count ? "4px" : "0" }}
-                  title={`${b.count} decisions`}
-                />
-                <span className="text-[10px] text-slate-500 mt-1">{b.label}</span>
+    function Dashboard({ decisions, clock }) {
+      const stats = useMemo(() => {
+        const decided = decisions.filter(d => d.status === "decided");
+        const open = decisions.filter(d => d.status === "open");
+        const overdue = decisions.filter(isOverdue);
+        const reviewed = decided.filter(d => d.outcome);
+        const goodRate = reviewed.length
+          ? Math.round(100 * reviewed.filter(d => d.outcome.rating === "good").length / reviewed.length)
+          : null;
+        const avgConfidence = decided.length
+          ? (decided.reduce((sum, d) => sum + Number(d.confidence || 0), 0) / decided.length).toFixed(1)
+          : "-";
+
+        const confBuckets = Array.from({ length: 10 }, (_, index) => ({
+          label: String(index + 1),
+          count: decided.filter(d => Number(d.confidence) === index + 1).length
+        }));
+
+        const patterns = [];
+        const quick = decided.filter(d =>
+          Array.isArray(d.options) &&
+          d.options.length >= 3 &&
+          d.decidedAt &&
+          d.createdAt &&
+          d.decidedAt - d.createdAt < 2 * 60 * 1000
+        );
+        if (quick.length >= 2) {
+          patterns.push("You often decide within two minutes when there are three or more options. Check whether those quick choices hold up in your reviews.");
+        }
+
+        const slow = decided.filter(d =>
+          d.decidedAt && d.createdAt && d.decidedAt - d.createdAt > 7 * DAY
+        );
+        if (slow.length >= 2) {
+          patterns.push("Several decisions took more than a week. Consider whether the wait gave you better information or just more worry.");
+        }
+
+        if (overdue.length >= 2) {
+          patterns.push("You currently have several decisions past their deadlines. Consider whether postponing is becoming a recurring habit.");
+        }
+
+        const highConfidencePoor = reviewed.filter(d =>
+          Number(d.confidence) >= 8 && d.outcome.rating === "poor"
+        );
+        if (highConfidencePoor.length >= 1) {
+          patterns.push("Some high-confidence choices turned out poorly. Confidence and results do not always match, so compare them over time.");
+        }
+
+        const upcoming = open
+          .filter(d => d.deadline && !isOverdue(d))
+          .sort((a, b) => a.deadline - b.deadline)
+          .slice(0, 3);
+
+        return {
+          decided, open, overdue, goodRate, avgConfidence,
+          confBuckets, patterns, upcoming
+        };
+      }, [decisions, clock]);
+
+      const maxBucket = Math.max(1, ...stats.confBuckets.map(b => b.count));
+
+      return (
+        <div className="max-w-4xl mx-auto p-4 space-y-6">
+          <div>
+            <h2 className="text-2xl font-bold">Dashboard</h2>
+            <p className="text-sm text-slate-500 mt-1">A clearer view of how you make decisions.</p>
+          </div>
+
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <StatCard label="Total decisions" value={decisions.length} />
+            <StatCard label="Open" value={stats.open.length} />
+            <StatCard label="Overdue" value={stats.overdue.length} />
+            <StatCard label="Avg. confidence" value={stats.avgConfidence} />
+          </div>
+
+          <div className="grid md:grid-cols-2 gap-4">
+            <div className="bg-white rounded-xl p-4 shadow-sm">
+              <h3 className="font-semibold mb-1">Outcomes</h3>
+              <p className="text-sm text-slate-600">
+                {stats.goodRate === null
+                  ? "No outcome reviews yet. A review becomes available 7 days after you decide."
+                  : `${stats.goodRate}% of reviewed decisions were rated good.`}
+              </p>
+              <p className="text-xs text-slate-400 mt-2">
+                Based on {stats.decided.filter(d => d.outcome).length} reviewed decision(s).
+              </p>
+            </div>
+
+            <div className="bg-white rounded-xl p-4 shadow-sm">
+              <h3 className="font-semibold mb-3">Confidence distribution</h3>
+              <div className="flex items-end gap-1 h-28">
+                {stats.confBuckets.map(bucket => (
+                  <div key={bucket.label} className="flex-1 flex flex-col items-center justify-end h-full">
+                    <div
+                      className="w-full bg-indigo-500 rounded-t"
+                      style={{
+                        height: `${(bucket.count / maxBucket) * 100}%`,
+                        minHeight: bucket.count ? "4px" : "0"
+                      }}
+                      title={`${bucket.count} decision(s)`}
+                    />
+                    <span className="text-[10px] text-slate-500 mt-1">{bucket.label}</span>
+                  </div>
+                ))}
               </div>
-            ))}
+              <p className="text-xs text-slate-400 mt-1">Confidence scores for decided items.</p>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-xl p-4 shadow-sm">
+            <h3 className="font-semibold mb-2">Patterns noticed</h3>
+            {stats.patterns.length === 0 ? (
+              <p className="text-sm text-slate-600">No patterns yet. Log and review more decisions to build a useful history.</p>
+            ) : (
+              <ul className="list-disc pl-5 space-y-2 text-sm text-slate-700">
+                {stats.patterns.map((pattern, index) => <li key={index}>{pattern}</li>)}
+              </ul>
+            )}
+          </div>
+
+          <div className="bg-white rounded-xl p-4 shadow-sm">
+            <h3 className="font-semibold mb-2">Upcoming deadlines</h3>
+            {stats.upcoming.length === 0 ? (
+              <p className="text-sm text-slate-600">No open decisions with upcoming deadlines.</p>
+            ) : (
+              <ul className="space-y-2 text-sm">
+                {stats.upcoming.map(d => (
+                  <li key={d.id} className="flex flex-wrap justify-between gap-2">
+                    <span>{d.title}</span>
+                    <span className="text-slate-500">Due {formatDate(d.deadline)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </div>
-      </div>
+      );
+    }
 
-      <div className="bg-white rounded-xl p-4 shadow-sm">
-        <h3 className="font-semibold mb-2">Patterns noticed</h3>
-        {stats.patterns.length === 0 ? (
-          <p className="text-sm text-slate-600">No patterns yet. Log a few decisions and they will appear here.</p>
-        ) : (
-          <ul className="list-disc pl-5 space-y-1 text-sm text-slate-700">
-            {stats.patterns.map((p, i) => <li key={i}>{p}</li>)}
-          </ul>
-        )}
-      </div>
+    function CreateDecision({ onSave }) {
+      const [title, setTitle] = useState("");
+      const [optionsText, setOptionsText] = useState("");
+      const [reason, setReason] = useState("");
+      const [deadline, setDeadline] = useState("");
+      const [confidence, setConfidence] = useState(5);
+      const [error, setError] = useState("");
 
-      <div className="bg-white rounded-xl p-4 shadow-sm">
-        <h3 className="font-semibold mb-2">Upcoming deadlines</h3>
-        {stats.upcoming.length === 0 ? (
-          <p className="text-sm text-slate-600">No open decisions with upcoming deadlines.</p>
-        ) : (
-          <ul className="space-y-2 text-sm">
-            {stats.upcoming.map((d) => (
-              <li key={d.id} className="flex justify-between">
-                <span>{d.title}</span>
-                <span className="text-slate-500">Due {formatDate(d.deadline)}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-    </div>
-  );
-}
+      function submit(event) {
+        event.preventDefault();
 
-function StatCard({ label, value }) {
-  return (
-    <div className="bg-white rounded-xl p-4 shadow-sm">
-      <div className="text-xs text-slate-500 uppercase tracking-wide">{label}</div>
-      <div className="text-2xl font-bold mt-1">{value}</div>
-    </div>
-  );
-}
+        const options = optionsText
+          .split("\n")
+          .map(option => option.trim())
+          .filter(Boolean);
 
-/* ---------- Create Decision ---------- */
-function CreateDecision({ onSave }) {
-  const [title, setTitle] = useState("");
-  const [optionsText, setOptionsText] = useState("");
-  const [chosen, setChosen] = useState("");
-  const [reason, setReason] = useState("");
-  const [confidence, setConfidence] = useState(5);
-  const [deadlineDays, setDeadlineDays] = useState("");
+        if (!title.trim()) {
+          setError("Please enter a decision title.");
+          return;
+        }
 
-  const options = optionsText.split(",").map((o) => o.trim()).filter(Boolean);
-  const canSave = title.trim() && options.length >= 2;
+        if (options.length < 2) {
+          setError("Please list at least two options, one per line.");
+          return;
+        }
 
-  const submit = (e) => {
-    e.preventDefault();
-    if (!canSave) return;
-    const deadline = deadlineDays ? Date.now() + Number(deadlineDays) * DAY : null;
-    const decided = chosen && options.includes(chosen);
-    onSave({
-      title: title.trim(),
-      options,
-      chosen: decided ? chosen : null,
-      reason: reason.trim(),
-      confidence: Number(confidence),
-      deadline,
-      status: decided ? "decided" : "open",
-      decidedAt: decided ? Date.now() : null,
-      outcome: null,
-    });
-    setTitle(""); setOptionsText(""); setChosen(""); setReason(""); setConfidence(5); setDeadlineDays("");
-  };
+        if (new Set(options.map(option => option.toLowerCase())).size !== options.length) {
+          setError("Please remove duplicate options.");
+          return;
+        }
 
-  const inputClass = "w-full border border-slate-300 rounded-md px-3 py-2 bg-white";
+        const deadlineTimestamp = deadline
+          ? new Date(`${deadline}T23:59:59`).getTime()
+          : null;
 
-  return (
-    <form onSubmit={submit} className="max-w-2xl mx-auto p-4 space-y-4">
-      <h2 className="text-2xl font-bold">Create Decision</h2>
+        if (deadlineTimestamp && deadlineTimestamp < Date.now()) {
+          setError("Please choose today or a future date for the deadline.");
+          return;
+        }
 
-      <label className="block">
-        <span className="text-sm font-medium">What is the decision?</span>
-        <input className={inputClass} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Which laptop to buy" />
-      </label>
+        setError("");
+        onSave({
+          id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+          title: title.trim(),
+          options,
+          reason: reason.trim(),
+          confidence: Number(confidence),
+          deadline: deadlineTimestamp,
+          createdAt: Date.now(),
+          status: "open",
+          chosen: null,
+          decidedAt: null,
+          outcome: null
+        });
 
-      <label className="block">
-        <span className="text-sm font-medium">Options (comma separated, at least two)</span>
-        <input className={inputClass} value={optionsText} onChange={(e) => setOptionsText(e.target.value)} placeholder="e.g. MacBook Air, ThinkPad, Framework" />
-      </label>
+        setTitle("");
+        setOptionsText("");
+        setReason("");
+        setDeadline("");
+        setConfidence(5);
+      }
 
-      <label className="block">
-        <span className="text-sm font-medium">Chosen option (leave empty to decide later)</span>
-        <select className={inputClass} value={chosen} onChange={(e) => setChosen(e.target.value)}>
-          <option value="">Not decided yet</option>
-          {options.map((o) => <option key={o} value={o}>{o}</option>)}
-        </select>
-      </label>
+      return (
+        <form onSubmit={submit} className="bg-white rounded-xl p-4 shadow-sm space-y-4 max-w-2xl mx-auto">
+          <div>
+            <h2 className="text-2xl font-bold">Create Decision</h2>
+            <p className="text-sm text-slate-500 mt-1">Record the choice you're working through.</p>
+          </div>
 
-      <label className="block">
-        <span className="text-sm font-medium">Why did you choose it (or why are you unsure)?</span>
-        <textarea className={inputClass} rows="3" value={reason} onChange={(e) => setReason(e.target.value)} />
-      </label>
+          <div>
+            <label className="block text-sm font-medium mb-1">Decision title</label>
+            <input
+              className={inputClass}
+              value={title}
+              onChange={event => setTitle(event.target.value)}
+              placeholder="Which laptop should I buy?"
+            />
+          </div>
 
-      <label className="block">
-        <span className="text-sm font-medium">Confidence: {confidence} / 10</span>
-        <input type="range" min="1" max="10" className="w-full" value={confidence} onChange={(e) => setConfidence(e.target.value)} />
-      </label>
+          <div>
+            <label className="block text-sm font-medium mb-1">Options (one per line)</label>
+            <textarea
+              className={inputClass}
+              rows="4"
+              value={optionsText}
+              onChange={event => setOptionsText(event.target.value)}
+              placeholder={"Laptop A\nLaptop B\nLaptop C"}
+            />
+            <p className="text-xs text-slate-400 mt-1">Enter at least two options, each on a separate line.</p>
+          </div>
 
-      <label className="block">
-        <span className="text-sm font-medium">Decision timer (days until deadline, optional)</span>
-        <input type="number" min="0" className={inputClass} value={deadlineDays} onChange={(e) => setDeadlineDays(e.target.value)} />
-      </label>
+          <div>
+            <label className="block text-sm font-medium mb-1">Reasons and notes</label>
+            <textarea
+              className={inputClass}
+              rows="3"
+              value={reason}
+              onChange={event => setReason(event.target.value)}
+              placeholder="What matters most in this decision?"
+            />
+          </div>
 
-      <button
-        type="submit"
-        disabled={!canSave}
-        className="bg-indigo-600 text-white px-4 py-2 rounded-md font-medium disabled:opacity-40"
-      >
-        Save decision
-      </button>
-    </form>
-  );
-}
+          <div className="grid md:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm font-medium mb-1">Decide by (optional)</label>
+              <input
+                type="date"
+                className={inputClass}
+                value={deadline}
+                min={new Date().toISOString().slice(0, 10)}
+                onChange={event => setDeadline(event.target.value)}
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1">Confidence: {confidence} / 10</label>
+              <input
+                type="range"
+                min="1"
+                max="10"
+                className="w-full mt-3"
+                value={confidence}
+                onChange={event => setConfidence(Number(event.target.value))}
+              />
+            </div>
+          </div>
 
-/* ---------- Decision History ---------- */
-function DecisionHistory({ decisions, updateDecision, deleteDecision }) {
-  if (decisions.length === 0) {
-    return <div className="max-w-4xl mx-auto p-4"><h2 className="text-2xl font-bold">Decision History</h2><p className="mt-4 text-slate-600">No decisions logged yet.</p></div>;
-  }
-  return (
-    <div className="max-w-4xl mx-auto p-4 space-y-4">
-      <h2 className="text-2xl font-bold">Decision History</h2>
-      {decisions.map((d) => (
-        <DecisionCard key={d.id} d={d} updateDecision={updateDecision} deleteDecision={deleteDecision} />
-      ))}
-    </div>
-  );
-}
+          {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
 
-function DecisionCard({ d, updateDecision, deleteDecision }) {
-  const [pick, setPick] = useState("");
-  const [reason, setReason] = useState("");
-  const [rating, setRating] = useState("good");
-  const [note, setNote] = useState("");
+          <button
+            type="submit"
+            className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-md text-sm font-medium"
+          >
+            Save decision
+          </button>
+        </form>
+      );
+    }
 
-  const daysSince = d.decidedAt ? Math.floor((Date.now() - d.decidedAt) / DAY) : 0;
-  const reviewDue = d.status === "decided" && daysSince >= 7 && !d.outcome;
-  const overdue = isOverdue(d);
+    function DecisionHistory({ decisions, onUpdate, onDelete }) {
+      const sorted = [...decisions].sort((a, b) => b.createdAt - a.createdAt);
 
-  const decide = () => {
-    if (!pick) return;
-    updateDecision(d.id, {
-      status: "decided",
-      chosen: pick,
-      reason: reason.trim() || d.reason,
-      decidedAt: Date.now(),
-    });
-  };
+      if (sorted.length === 0) {
+        return (
+          <div className="max-w-2xl mx-auto p-4">
+            <h2 className="text-2xl font-bold">Decision History</h2>
+            <p className="mt-4 text-slate-600">No decisions yet. Create one to get started.</p>
+          </div>
+        );
+      }
 
-  const review = () => {
-    updateDecision(d.id, { outcome: { rating, note: note.trim(), reviewedAt: Date.now() } });
-  };
-
-  return (
-    <div className="bg-white rounded-xl p-4 shadow-sm space-y-2">
-      <div className="flex flex-wrap justify-between gap-2">
-        <h3 className="font-semibold">{d.title}</h3>
-        <div className="flex gap-2 text-xs">
-          {d.status === "open" && <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800">Open</span>}
-          {d.status === "decided" && <span className="px-2 py-0.5 rounded bg-green-100 text-green-800">Decided</span>}
-          {overdue && <span className="px-2 py-0.5 rounded bg-red-100 text-red-800">Overdue</span>}
-          {reviewDue && <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800">Review due</span>}
+      return (
+        <div className="max-w-2xl mx-auto p-4 space-y-4">
+          <h2 className="text-2xl font-bold">Decision History</h2>
+          {sorted.map(decision => (
+            <DecisionCard
+              key={decision.id}
+              d={decision}
+              onUpdate={onUpdate}
+              onDelete={onDelete}
+            />
+          ))}
         </div>
-      </div>
+      );
+    }
 
-      <p className="text-sm text-slate-600">
-        Options: {d.options.join(", ")}
-      </p>
-      {d.chosen && <p className="text-sm">Chosen: <strong>{d.chosen}</strong></p>}
-      {d.reason && <p className="text-sm text-slate-700">Reason: {d.reason}</p>}
-      <p className="text-xs text-slate-500">
-        Logged {formatDate(d.createdAt)} | Confidence {d.confidence}/10
-        {d.deadline && ` | Deadline ${formatDate(d.deadline)}`}
-      </p>
+    function DecisionCard({ d, onUpdate, onDelete }) {
+      const [choice, setChoice] = useState(d.chosen || d.options[0] || "");
+      const [note, setNote] = useState("");
+      const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
-      {d.status === "open" && (
-        <div className="border-t pt-2 space-y-2">
-          <div className="flex flex-wrap gap-2">
-            <select className="border rounded px-2 py-1 text-sm" value={pick} onChange={(e) => setPick(e.target.value)}>
-              <option value="">Choose an option</option>
-              {d.options.map((o) => <option key={o} value={o}>{o}</option>)}
-            </select>
-            <input className="border rounded px-2 py-1 text
+      const canReview =
+        d.status === "decided" &&
+        !d.outcome &&
+        d.decidedAt &&
+        Date.now() - d.decidedAt >= 7 * DAY;
+
+      function decide() {
+        if (!choice) return;
+        onUpdate(d.id, {
+          status: "decided",
+          chosen: choice,
+          decidedAt: Date.now()
+        });
+      }
+
+      function review(rating) {
+        onUpdate(d.id, {
+          outcome: {
+            rating,
+            note: note.trim(),
+            reviewedAt: Date.now()
+          }
+        });
+        setNote("");
+      }
+
+      return (
+        <article className="bg-white rounded-xl p-4 shadow-sm space-y-3">
+          <div className="flex flex-wrap justify-between gap-2 items-start">
+            <h3 className="font-semibold text-lg">{d.title}</h3>
+            <div className="flex flex-wrap gap-2 text-xs">
+              <span className={`px-2 py-0.5 rounded ${d.status === "open" ? "bg-amber-100 text-amber-800" : "bg-green-100 text-green-800"}`}>
+                {d.status === "open" ? "Open" : "Decided"}
+              </span>
+              {isOverdue(d) && (
+                <span className="px-2 py-0.5 rounded bg-red-100 text-red-700">Overdue</span>
+              )}
+              {canReview && (
+                <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800">Review due</span>
+              )}
+            </div>
+          </div>
+
+          <div className="text-xs text-slate-500">
+            Created {formatDate(d.createdAt)} · Confidence {d.confidence}/10
+            {d.deadline && ` · Due ${formatDate(d.deadline)}`}
+          </div>
+
+          <div>
+            <p className="text-sm text-slate-600 font-medium">Options</p>
+            <ul className="list-disc pl-5 text-sm text-slate-700">
+              {d.options.map((option, index) => <li key={index}>{option}</li>)}
+            </ul>
+          </div>
+
+          {d.reason && (
+            <p className="text-sm text-slate-700 whitespace-pre-line">
+              <span className="font-medium">Notes:</span> {d.reason}
+            </p>
+          )}
+
+          {d.status === "open" && (
+            <div className="border-t pt-3 space-y-2">
+              <label className="block text-sm font-medium">Which option did you choose?</label>
+              <div className="flex flex-wrap gap-2">
+                <select
+                  className={inputClass + " flex-1 min-w-0"}
+                  value={choice}
+                  onChange={event => setChoice(event.target.value)}
+                >
+                  {d.options.map(option => <option key={option} value={option}>{option}</option>)}
+                </select>
+                <button
+                  onClick={decide}
+                  className="bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-2 rounded-md text-sm"
+                >
+                  Mark decided
+                </button>
+              </div>
+            </div>
+          )}
+
+          {d.status === "decided" && (
+            <p className="text-sm">
+              <span className="font-medium">Chosen:</span> {d.chosen}
+              <span className="text-slate-500"> · {formatDate(d.decidedAt)}</span>
+            </p>
+          )}
+
+          {d.outcome && (
+            <div className="text-sm bg-slate-50 rounded-md p-3">
+              <span className="font-medium">Outcome review:</span> {d.outcome.rating}
+              {d.outcome.note && <p className="text-slate-600 mt-1">{d.outcome.note}</p>}
+              <p className="text-xs text-slate-400 mt-1">Reviewed {formatDate(d.outcome.reviewedAt)}</p>
+            </div>
+          )}
+
+          {canReview && (
+            <div className="border-t pt-3 space-y-2">
+              <p className="text-sm font-medium">How did the decision turn out?</p>
+              <textarea
+                className={inputClass}
+                rows="2"
+                value={note}
+                onChange={event => setNote(event.target.value)}
+                placeholder="Add an optional note about the outcome."
+              />
+              <div className="flex flex-wrap gap-2">
+                <button onClick={() => review("good")} className="bg-green-600 hover:bg-green-700 text-white px-3 py-1.5 rounded-md text-sm">Good</button>
+                <button onClick={() => review("neutral")} className="bg-slate-500 hover:bg-slate-600 text-white px-3 py-1.5 rounded-md text-sm">Neutral</button>
+                <button onClick={() => review("poor")} className="bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 rounded-md text-sm">Poor</button>
+              </div>
+            </div>
+          )}
+
+          {d.status === "decided" && !d.outcome && !canReview && (
+            <p className="text-xs text-slate-500">Outcome review becomes available 7 days after the decision.</p>
+          )}
+
+          <div className="border-t pt-2 flex justify-end">
+            {!showDeleteConfirm ? (
+              <button
+                onClick={() => setShowDeleteConfirm(true)}
+                className="text-xs text-red-600 hover:text-red-800"
+              >
+                Delete decision
+              </button>
+            ) : (
+              <div className="flex items-center gap-2 text-xs">
+                <span>Delete this decision?</span>
+                <button onClick={() => onDelete(d.id)} className="text-red-700 font-semibold">Yes, delete</button>
+                <button onClick={() => setShowDeleteConfirm(false)} className="text-slate-600">Cancel</button>
+              </div>
+            )}
+          </div>
+        </article>
+      );
+    }
+
+    function App() {
+      const [decisions, setDecisions] = useState(loadDecisions);
+      const [screen, setScreen] = useState("dashboard");
+      const [clock, setClock] = useState(Date.now());
+
+      useEffect(() => {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(decisions));
+      }, [decisions]);
+
+      useEffect(() => {
+        const timer = setInterval(() => setClock(Date.now()), 60 * 1000);
+        return () => clearInterval(timer);
+      }, []);
+
+      function addDecision(decision) {
+        setDecisions(previous => [decision, ...previous]);
+        setScreen("history");
+      }
+
+      function updateDecision(id, patch) {
+        setDecisions(previous =>
+          previous.map(decision =>
+            decision.id === id ? { ...decision, ...patch } : decision
+          )
+        );
+      }
+
+      function deleteDecision(id) {
+        setDecisions(previous => previous.filter(decision => decision.id !== id));
+      }
+
+      return (
+        <div>
+          <Nav screen={screen} setScreen={setScreen} />
+          <main className="py-6">
+            {screen === "dashboard" && <Dashboard decisions={decisions} clock={clock} />}
+            {screen === "create" && <CreateDecision onSave={addDecision} />}
+            {screen === "history" && (
+              <DecisionHistory
+                decisions={decisions}
+                onUpdate={updateDecision}
+                onDelete={deleteDecision}
+              />
+            )}
+          </main>
+          <footer className="max-w-4xl mx-auto px-4 pb-6 text-center text-xs text-slate-400">
+            Your decisions are saved in this browser on this device.
+          </footer>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+  </script>
+</body>
+</html>
